@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>سديم</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#140d2e;color:#fff;font-family:system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+.row{position:fixed;left:8px;right:8px;bottom:calc(18px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+button{font:700 15px system-ui;border:0;border-radius:30px;padding:12px 18px;background:#ffffffe6;color:#1a0b33}
+#tip{position:fixed;top:calc(12px + env(safe-area-inset-top));left:12px;right:12px;text-align:center;font-weight:700;text-shadow:0 2px 8px #000}
+[hidden]{display:none!important}
+</style></head><body>
+<canvas id="c"></canvas><div id="tip">لابس سماعة؟ الصوت المتغير ينحفظ في التسجيل</div>
+<div class="row" id="start"><button id="go">ابدأ</button></div>
+<div class="row" id="ctl" hidden><button id="voice">الصوت: عادي</button><button id="bg">الخلفية: سماء</button><button id="rec">⏺ تسجيل</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),c=$('c'),vid=document.createElement('video');vid.playsInline=vid.muted=true;
+let fl,seen=-1,ac,dest,sky=true,voice=0,mr,file;
+const F={x:0,y:0,roll:0,yaw:0,pit:0,bl:0,br:0,jaw:0,smile:0,brow:0},T={...F};
+const V=[['عادي',1],['ناعم',1.4],['عميق',.72],['آلي',1]];
+$('voice').onclick=()=>{voice=(voice+1)%4;$('voice').textContent='الصوت: '+V[voice][0]};
+$('bg').onclick=()=>{sky=!sky;$('bg').textContent='الخلفية: '+(sky?'سماء':'الكاميرا')};
+/* مغير الصوت: يروح للتسجيل فقط عشان ما يصفّر */
+function audio(stream){dest=ac.createMediaStreamDestination();const src=ac.createMediaStreamSource(stream),p=ac.createScriptProcessor(2048,1,1),N=8192,buf=new Float32Array(N),G=2048;let w=0,ph=0,n=0;
+ p.onaudioprocess=e=>{const i=e.inputBuffer.getChannelData(0),o=e.outputBuffer.getChannelData(0),r=V[voice][1];
+  for(let k=0;k<i.length;k++){buf[w]=i[k];if(r===1)o[k]=i[k];else{ph=(ph+(1-r)/G+1)%1;let s=0;for(const q of[ph,(ph+.5)%1]){const at=(w-q*G+N)%N,a=at|0,f=at-a;s+=(buf[a]*(1-f)+buf[(a+1)%N]*f)*Math.sin(Math.PI*q)**2}o[k]=s}
+   if(voice===3)o[k]*=Math.sin(n++*2*Math.PI*55/ac.sampleRate)*1.6;w=(w+1)%N}};
+ const mute=ac.createGain();mute.gain.value=0;src.connect(p);p.connect(dest);p.connect(mute).connect(ac.destination)}
+$('go').onclick=async()=>{ac=new AudioContext();ac.resume();$('tip').textContent='جاري التحميل…';
+ try{const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480},audio:{echoCancellation:true,noiseSuppression:true}});
+  vid.srcObject=new MediaStream(st.getVideoTracks());await vid.play();audio(new MediaStream(st.getAudioTracks()));
+  const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14',{FilesetResolver,FaceLandmarker}=await import(base+'/vision_bundle.mjs');
+  fl=await FaceLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base+'/wasm'),{baseOptions:{delegate:'GPU',modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'},runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true});
+  $('start').hidden=true;$('ctl').hidden=false;$('tip').textContent=''}catch(e){$('tip').textContent='ما اشتغل. وافق على الكاميرا والمايك وتأكد من النت.'}};
+$('rec').onclick=async()=>{if(file){try{if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]});else{const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click()}}catch(e){}file=null;$('rec').textContent='⏺ تسجيل';return}
+ if(mr&&mr.state==='recording'){mr.stop();return}
+ const type=MediaRecorder.isTypeSupported('video/mp4')?'video/mp4':'video/webm',chunks=[],s=c.captureStream(30);s.addTrack(dest.stream.getAudioTracks()[0]);
+ mr=new MediaRecorder(s,{mimeType:type,videoBitsPerSecond:8e6});mr.ondataavailable=e=>chunks.push(e.data);
+ mr.onstop=()=>{file=new File(chunks,'sadeem.'+type.split('/')[1],{type});$('rec').textContent='💾 حفظ'};mr.start();$('rec').textContent='⏹ إيقاف'};
+function read(){const r=fl.detectForVideo(vid,performance.now()),p=r.faceLandmarks[0];if(!p)return;const b={};for(const q of r.faceBlendshapes[0].categories)b[q.categoryName]=q.score;
+ const asp=vid.videoWidth/vid.videoHeight,a=p[33],z=p[263],mx=(a.x+z.x)/2,my=(a.y+z.y)/2,d=Math.hypot((z.x-a.x)*asp,z.y-a.y);
+ T.roll=-Math.atan2(z.y-a.y,(z.x-a.x)*asp);T.yaw=Math.max(-1,Math.min(1,-(p[1].x-mx)*asp/d*1.6));T.pit=Math.max(-1,Math.min(1,((p[1].y-my)/d-.55)*2.5));
+ T.x=.5-mx;T.y=my-.45;T.bl=b.eyeBlinkRight;T.br=b.eyeBlinkLeft;T.jaw=b.jawOpen;T.smile=(b.mouthSmileLeft+b.mouthSmileRight)/2;T.brow=b.browInnerUp}
+/* المشهد ثلاثي الأبعاد */
+const T3=THREE,ren=new T3.WebGLRenderer({canvas:c,antialias:true}),sc=new T3.Scene(),cam=new T3.PerspectiveCamera(30,1,.1,100);
+ren.setPixelRatio(Math.min(2,devicePixelRatio||1));cam.position.set(0,-.25,10.5);
+sc.add(new T3.HemisphereLight('#ffffff','#6a5a9a',.62));const sun=new T3.DirectionalLight('#fff0e0',.55);sun.position.set(3,4,6);sc.add(sun);const rim=new T3.DirectionalLight('#3fe8ff',.6);rim.position.set(-5,1,-3);sc.add(rim);
+const ramp=new T3.DataTexture(new Uint8Array([150,150,150,215,215,215,255,255,255]),3,1,T3.RGBFormat);ramp.minFilter=ramp.magFilter=T3.NearestFilter;ramp.needsUpdate=true;
+const toon=(color,o={})=>new T3.MeshToonMaterial({color,gradientMap:ramp,...o}),ink=new T3.MeshBasicMaterial({color:'#1b1236',side:T3.BackSide});
+function add(geo,mat,parent,x=0,y=0,z=0,line=.022){const m=new T3.Mesh(geo,mat);m.position.set(x,y,z);parent.add(m);
+ if(line){geo.computeVertexNormals();const p=geo.attributes.position,n=geo.attributes.normal,g2=geo.clone(),q=g2.attributes.position;for(let i=0;i<p.count;i++)q.setXYZ(i,p.getX(i)+n.getX(i)*line,p.getY(i)+n.getY(i)*line,p.getZ(i)+n.getZ(i)*line);m.add(new T3.Mesh(g2,ink))}return m}
+const V3=(a)=>new T3.Vector3(...a);
+/* خصلة شعر: أنبوب منحني يضيق عند الطرف، بتدرج لوني */
+function lock(parent,pts,w,thick,tip='#2fd9e0',root='#262270'){const curve=new T3.CatmullRomCurve3(pts.map(V3)),N=20,M=8,pos=[],col=[],idx=[],a=new T3.Color(root),b=new T3.Color(tip);
+ for(let i=0;i<=N;i++){const f=i/N,p=curve.getPoint(f),t=curve.getTangent(f),out=new T3.Vector3(p.x,0,p.z+.01).normalize(),side=new T3.Vector3().crossVectors(t,out).normalize(),up=new T3.Vector3().crossVectors(side,t).normalize(),r=Math.max(.01,Math.pow(Math.sin(Math.PI*(.18+f*.82)),.8)),cl=a.clone().lerp(b,Math.max(0,f-.3)/.7);
+  for(let j=0;j<M;j++){const an=j/M*6.283,v=p.clone().addScaledVector(side,Math.cos(an)*w*r).addScaledVector(up,Math.sin(an)*thick*r);pos.push(v.x,v.y,v.z);col.push(cl.r,cl.g,cl.b)}}
+ for(let i=0;i<N;i++)for(let j=0;j<M;j++){const k=i*M+j,n=i*M+(j+1)%M;idx.push(k,n,k+M,n,n+M,k+M)}
+ const geo=new T3.BufferGeometry();geo.setIndex(idx);geo.setAttribute('position',new T3.Float32BufferAttribute(pos,3));geo.setAttribute('color',new T3.Float32BufferAttribute(col,3));
+ return add(geo,toon('#ffffff',{vertexColors:true,side:T3.DoubleSide}),parent,0,0,0,.018)}
+const body=new T3.Group(),head=new T3.Group(),back=new T3.Group();sc.add(body,head);head.add(back);
+/* الرأس: كرة بذقن مدبب */
+const hg=new T3.SphereGeometry(1,48,40),hp=hg.attributes.position;for(let i=0;i<hp.count;i++){let x=hp.getX(i),y=hp.getY(i),z=hp.getZ(i);if(y<0){const k=-y;x*=1-.42*k*k;z*=1-.22*k*k;y*=1.08}hp.setXYZ(i,x,y,z*.92)}
+const skin=toon('#ffe0d0');add(hg,skin,head);
+for(const d of[-1,1]){add(new T3.SphereGeometry(.17,16,12),skin,head,d*.97,-.12,-.05).scale.set(.55,1,.6);add(new T3.TorusGeometry(.09,.018,8,20),toon('#f4c45a'),head,d*1.04,-.38,.02,0)}
+const nose=add(new T3.ConeGeometry(.04,.11,8),toon('#f0b7a4'),head,0,-.3,.92,0);nose.rotation.x=1.2;
+/* العيون والفم لوحات مرسومة تلتف على الوجه */
+function decal(w,h,x,y,px=256){const cv=document.createElement('canvas');cv.width=px;cv.height=Math.round(px*h/w);const tex=new T3.CanvasTexture(cv),geo=new T3.PlaneGeometry(w,h,16,16),p=geo.attributes.position;
+ for(let i=0;i<p.count;i++){const X=p.getX(i)+x,Y=p.getY(i)+y,k=Y<0?Math.min(1,-Y/1.08):0,rx=1-.42*k*k,z=Math.sqrt(Math.max(0,1-(X/rx)**2-(Y<0?k*k:Y*Y)))*.92*(1-.22*k*k);p.setXYZ(i,X,Y,z+.025)}
+ const m=new T3.Mesh(geo,new T3.MeshBasicMaterial({map:tex,transparent:true}));head.add(m);return{g:cv.getContext('2d'),w:cv.width,h:cv.height,tex}}
+const eyes=[decal(.62,.58,-.38,-.06),decal(.62,.58,.38,-.06)],mouth=decal(.6,.4,0,-.58),brows=decal(1.5,.3,0,.29,512);
+function star2(g,x,y,r,col){g.fillStyle=col;g.beginPath();for(let i=0;i<8;i++){const a=i*Math.PI/4,d=i%2?r*.3:r;g.lineTo(x+Math.cos(a)*d,y+Math.sin(a)*d)}g.fill()}
+function paintEye(e,side,blink,t){const g=e.g,W2=e.w,H2=e.h,open=Math.max(0,1-blink*1.6);g.clearRect(0,0,W2,H2);g.save();g.translate(W2/2,H2/2);g.lineCap='round';g.strokeStyle='#1b1236';
+ if(open<.15){g.lineWidth=18;g.beginPath();g.arc(0,-40,95,.6,2.54);g.stroke()}else{g.scale(1,open);const p=new Path2D('M-105,-20 C-85,-100 65,-112 108,-30 C100,62 55,100 0,100 C-60,100 -100,52 -105,-20Z');g.fillStyle='#fff';g.fill(p);g.save();g.clip(p);
+  const x=F.yaw*20,y=F.pit*12+8,q=g.createLinearGradient(0,-90,0,95);q.addColorStop(0,'#4a1503');q.addColorStop(.55,'#c4651a');q.addColorStop(1,'#ffe27a');g.fillStyle=q;g.beginPath();g.ellipse(x,y,68,88,0,0,7);g.fill();g.lineWidth=7;g.stroke();
+  g.strokeStyle='#ffd97088';g.lineWidth=4;for(let i=0;i<24;i++){const a=i*.262;g.beginPath();g.moveTo(x+Math.cos(a)*32,y+Math.sin(a)*42);g.lineTo(x+Math.cos(a)*55,y+Math.sin(a)*72);g.stroke()}
+  g.fillStyle='#2a0b01';g.beginPath();g.ellipse(x,y,28,40,0,0,7);g.fill();star2(g,x-24,y-34,32+Math.sin(t*4)*3,'#fff');star2(g,x+28,y+42,17,'#fff6c9');g.fillStyle='#ffffffcc';g.beginPath();g.arc(x+30,y-40,8,0,7);g.fill();
+  g.fillStyle='#3b2a6a40';g.fillRect(-128,-120,256,55);g.restore();
+  g.strokeStyle='#1b1236';g.lineWidth=22;g.stroke(new Path2D('M-112,-18 C-88,-104 68,-118 118,-34'));g.lineWidth=9;g.stroke(new Path2D(side<0?'M-108,-30 L-124,-55 M-90,-65 L-102,-92':'M110,-40 L126,-66 M86,-78 L98,-104'))}
+ g.restore();e.tex.needsUpdate=true}
+function paintFace(){let g=mouth.g;const w=mouth.w,h=mouth.h,o=Math.min(1,F.jaw*1.8),mw=36+F.smile*30,sm=F.smile*20;g.clearRect(0,0,w,h);g.strokeStyle='#5a1a30';g.lineWidth=8;g.lineCap='round';g.beginPath();
+ if(o>.08){g.moveTo(w/2-mw,50-sm*.4);g.quadraticCurveTo(w/2,58,w/2+mw,50-sm*.4);g.quadraticCurveTo(w/2+mw*.6,60+o*100,w/2,64+o*105);g.quadraticCurveTo(w/2-mw*.6,60+o*100,w/2-mw,50-sm*.4);g.fillStyle='#8a2846';g.fill();g.stroke();g.fillStyle='#ff8a9a';g.beginPath();g.ellipse(w/2,58+o*86,mw*.45,o*18,0,0,7);g.fill()}
+ else{g.moveTo(w/2-mw,55-sm);g.quadraticCurveTo(w/2,62+sm*1.3,w/2+mw,55-sm);g.stroke()}mouth.tex.needsUpdate=true;
+ g=brows.g;g.clearRect(0,0,brows.w,brows.h);g.strokeStyle='#2a2466';g.lineWidth=13;g.lineCap='round';for(const d of[-1,1]){g.beginPath();g.moveTo(256+d*60,66-F.brow*30);g.quadraticCurveTo(256+d*120,32-F.brow*36,256+d*190,60-F.brow*20);g.stroke()}brows.tex.needsUpdate=true}
+const blush=[-1,1].map(d=>{const b=decal(.36,.18,d*.56,-.4,128),q=b.g.createRadialGradient(64,32,0,64,32,60);q.addColorStop(0,'#ff6a86cc');q.addColorStop(1,'#ff6a8600');b.g.scale(1,1);b.g.fillStyle=q;b.g.fillRect(0,0,128,64);return head.children[head.children.length-1]});
+/* الشعر */
+add(new T3.SphereGeometry(1.1,40,24,0,6.283,0,1.05),toon('#262270',{side:T3.DoubleSide}),head,0,.05,-.04);
+for(let i=0;i<17;i++){const a=1.25+i/16*3.783,x=Math.sin(a),z=Math.cos(a),L=2.05+(i%3)*.22;lock(back,[[x*.55,1.02,z*.55],[x*1.18,.35,z*1.12],[x*1.2,-.8,z*1.05],[x*(1.5+(i%2)*.18),-L,z*1.1]],.3,.09)}
+for(const[x0,x1,y1,x2]of[[-.5,-.92,.22,-1.02],[-.25,-.55,.34,-.6],[0,-.14,.2,-.04],[.2,.3,.36,.22],[.4,.66,.3,.62],[.55,.96,.14,1.08]])lock(head,[[x0*.4,1.14,.3],[x0,.92,.82],[x1,.56,.98],[x2,y1,.98]],.2,.05,'#4a55c0');
+for(const d of[-1,1]){lock(head,[[d*.6,.9,.5],[d*1.05,.3,.68],[d*1,-.6,.72],[d*1.2,-1.45,.66]],.17,.07);lock(head,[[d*.8,.75,.3],[d*1.18,0,.35],[d*1.3,-.8,.3],[d*1.12,-1.7,.5]],.12,.05)}
+const ahoge=new T3.Group();ahoge.position.set(0,1.08,0);head.add(ahoge);lock(ahoge,[[0,0,0],[.05,.42,.02],[.3,.6,.02],[.55,.45,0]],.1,.05,'#2fd9e0');
+/* مشبك النجمة */
+const sh=new T3.Shape();for(let i=0;i<=8;i++){const a=i*Math.PI/4,d=i%2?.07:.24;sh[i?'lineTo':'moveTo'](Math.cos(a)*d,Math.sin(a)*d)}
+const starG=()=>new T3.ExtrudeGeometry(sh,{depth:.05,bevelEnabled:false}),gold=toon('#ffd45e',{emissive:'#8a5a00'});
+add(starG(),gold,head,.8,.68,.9,0).rotation.y=.6;
+/* الجسم والمعطف */
+add(new T3.CylinderGeometry(.3,.36,.9,24),toon('#f2c6b4'),body,0,-1.25,-.1);
+const coat=toon('#2b1d55'),prof=[[2.05,-4.6],[1.85,-3],[1.55,-2.25],[.9,-1.85],[.44,-1.5]].map(p=>new T3.Vector2(...p));
+add(new T3.LatheGeometry(prof,48),toon('#2b1d55',{side:T3.DoubleSide}),body,0,0,-.12).scale.z=.62;
+add(new T3.CylinderGeometry(.46,.55,.42,32,1,true,.45,5.38),toon('#4a3590',{side:T3.DoubleSide}),body,0,-1.42,-.1,0);
+const tube=(pts,r,mat)=>add(new T3.TubeGeometry(new T3.CatmullRomCurve3(pts.map(V3)),24,r,8),mat,body,0,0,0,0);
+for(const d of[-1,1]){tube([[d*.4,-1.5,.3],[d*.25,-1.9,.55],[0,-2.25,.85]],.04,gold);tube([[d*.95,-1.95,.45],[d*1.3,-2.5,.7],[d*1.45,-3.6,.8]],.025,gold);add(new T3.SphereGeometry(.34,20,14),coat,body,d*1.38,-2.25,.05).scale.set(1.2,.55,1);add(starG(),gold,body,d*1.4,-2.2,.45,0).scale.setScalar(.55)}
+tube([[0,-2.25,.86],[0,-3.2,1.08],[0,-4.4,1.22]],.03,gold);
+const gem=add(new T3.OctahedronGeometry(.17),toon('#7ffcff',{emissive:'#1a8a90'}),body,0,-2.3,.92);
+/* المذنب والنجوم */
+const comet=Array.from({length:12},(_,i)=>add(new T3.OctahedronGeometry(.13*(1-i/14)),new T3.MeshBasicMaterial({color:'#9ffdff',transparent:true,opacity:1-i/13}),sc,0,0,0,0));
+const sp=[];for(let i=0;i<260;i++)sp.push((Math.random()-.5)*20,(Math.random()-.5)*26,-6-Math.random()*4);const sg=new T3.BufferGeometry();sg.setAttribute('position',new T3.Float32BufferAttribute(sp,3));const stars=new T3.Points(sg,new T3.PointsMaterial({color:'#fff',size:.07}));sc.add(stars);
+const skyC=document.createElement('canvas');skyC.width=2;skyC.height=256;{const g=skyC.getContext('2d'),q=g.createLinearGradient(0,0,0,256);q.addColorStop(0,'#0d0828');q.addColorStop(1,'#6b3590');g.fillStyle=q;g.fillRect(0,0,2,256)}
+const skyT=new T3.CanvasTexture(skyC),camT=new T3.VideoTexture(vid);camT.wrapS=T3.RepeatWrapping;
+function size(){const w=innerWidth,h=innerHeight;ren.setSize(w,h,false);cam.aspect=w/h;cam.position.z=Math.max(10.5,5.6/cam.aspect);cam.updateProjectionMatrix()}size();addEventListener('resize',size);
+function frame(ms){requestAnimationFrame(frame);const t=ms/1000;
+ if(fl&&vid.currentTime!==seen){seen=vid.currentTime;read()}
+ for(const k in F)F[k]+=(T[k]-F[k])*(k==='bl'||k==='br'||k==='jaw'?.7:.3);
+ if(!sky&&vid.videoWidth){const va=vid.videoWidth/vid.videoHeight,r=Math.min(1,cam.aspect/va),ry=Math.min(1,va/cam.aspect);camT.repeat.set(-r,ry);camT.offset.set((1+r)/2,(1-ry)/2);sc.background=camT}else sc.background=skyT;stars.visible=sky;
+ head.position.set(F.x*3,F.y*-3+Math.sin(t*2)*.03,0);head.rotation.set(F.pit*.4,F.yaw*.65,F.roll*.8);body.position.x=F.x*2;body.rotation.y=F.yaw*.15;
+ back.rotation.z=-F.roll*.25+Math.sin(t*1.4)*.02;back.rotation.y=-F.yaw*.15;ahoge.rotation.z=Math.sin(t*3)*.1-F.yaw*.3;gem.rotation.y=t*2;
+ comet.forEach((m,i)=>{const a=t*1.3-i*.1;m.position.set(Math.cos(a)*2,1.55+Math.sin(a*2)*.25,Math.sin(a)*1.6);m.rotation.y=t*3});
+ paintEye(eyes[0],-1,F.bl,t);paintEye(eyes[1],1,F.br,t);paintFace();blush.forEach(b=>b.material.opacity=.45+F.smile*.55);ren.render(sc,cam)}
+requestAnimationFrame(frame);
+</script></body></html>
