@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>التتبع الكامل</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#05070f;color:#fff;font-family:system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#info{position:fixed;top:calc(12px + env(safe-area-inset-top));right:12px;background:#000a;border-radius:14px;padding:8px 14px;white-space:pre;line-height:1.7;font-weight:700}
+.row{position:fixed;left:8px;right:8px;bottom:calc(18px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:8px}
+button{font:700 15px system-ui;border:0;border-radius:30px;padding:12px 18px;background:#ffffffe6;color:#0a1030}
+</style></head><body>
+<canvas id="c"></canvas><div id="info">اضغط ابدأ</div>
+<div class="row"><button id="go">ابدأ</button><button id="flip">قلب الكاميرا</button></div>
+<script type="module">
+const $=i=>document.getElementById(i),c=$('c'),g=c.getContext('2d'),vid=document.createElement('video');vid.playsInline=vid.muted=true;
+let face='user',hl,fl,H0,F0,seen=-1,last=0,fps=0;const smooth=[],prev=[];
+async function camera(){vid.srcObject?.getTracks().forEach(t=>t.stop());vid.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:face,width:{ideal:1280},height:{ideal:720}}});await vid.play()}
+$('flip').onclick=()=>{face=face==='user'?'environment':'user';camera()};
+$('go').onclick=async()=>{$('go').hidden=true;$('info').textContent='جاري التحميل…';
+ try{await camera();const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14',m='https://storage.googleapis.com/mediapipe-models/';
+  const {FilesetResolver,HandLandmarker,FaceLandmarker}=await import(base+'/vision_bundle.mjs'),files=await FilesetResolver.forVisionTasks(base+'/wasm');
+  hl=await HandLandmarker.createFromOptions(files,{baseOptions:{delegate:'GPU',modelAssetPath:m+'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:2});
+  fl=await FaceLandmarker.createFromOptions(files,{baseOptions:{delegate:'GPU',modelAssetPath:m+'face_landmarker/face_landmarker/float16/1/face_landmarker.task'},runningMode:'VIDEO',numFaces:1});
+  H0=HandLandmarker.HAND_CONNECTIONS;F0=FaceLandmarker}catch(e){$('info').textContent='ما اشتغل. وافق على الكاميرا وتأكد من النت.';$('go').hidden=false}};
+/* تنعيم متكيف: يثبت وأنت ساكن ويلحق وأنت سريع */
+function ease(store,i,pts,dt){if(!store[i])store[i]=pts.map(p=>({x:p.x,y:p.y}));else pts.forEach((p,k)=>{const a=store[i][k],f=1-Math.exp(-dt*(14+Math.hypot(p.x-a.x,p.y-a.y)*700));a.x+=(p.x-a.x)*f;a.y+=(p.y-a.y)*f});return store[i]}
+let hands=[],faces=[];
+function loop(ms){requestAnimationFrame(loop);const dt=Math.min(.1,(ms-last)/1000);last=ms;
+ const d=Math.min(2,devicePixelRatio||1),W=innerWidth*d,H=innerHeight*d;if(c.width!==W||c.height!==H){c.width=W;c.height=H}
+ const vw=vid.videoWidth,vh=vid.videoHeight;if(!vw)return;
+ const k=Math.max(W/vw,H/vh),m=face==='user',P=p=>{const x=(W-vw*k)/2+p.x*vw*k;return[m?W-x:x,(H-vh*k)/2+p.y*vh*k]};
+ g.save();if(m){g.translate(W,0);g.scale(-1,1)}g.drawImage(vid,(W-vw*k)/2,(H-vh*k)/2,vw*k,vh*k);g.restore();
+ if(!fl)return;
+ if(vid.currentTime!==seen){const now=performance.now();fps+=(1/Math.max(.001,vid.currentTime-seen)-fps)*.1;seen=vid.currentTime;hands=hl.detectForVideo(vid,now).landmarks;faces=fl.detectForVideo(vid,now).faceLandmarks}
+ const lines=(pts,list,col,w)=>{g.strokeStyle=col;g.lineWidth=w;g.beginPath();for(const l of list){g.moveTo(...P(pts[l.start]));g.lineTo(...P(pts[l.end]))}g.stroke()};
+ if(faces[0]){const f=ease(smooth,0,faces[0],dt);lines(f,F0.FACE_LANDMARKS_TESSELATION,'#5fe8ff66',d*.6);
+  for(const key of['FACE_OVAL','LIPS','LEFT_EYE','RIGHT_EYE','LEFT_EYEBROW','RIGHT_EYEBROW','LEFT_IRIS','RIGHT_IRIS'])lines(f,F0['FACE_LANDMARKS_'+key],'#ffffff',d*1.6)}else smooth[0]=null;
+ let text='الوجه: '+(faces[0]?'✓':'✗')+'\nالأيدي: '+hands.length;
+ hands.forEach((raw,i)=>{const h=ease(smooth,i+1,raw,dt),col=i?'#ff5ad0':'#39ff88';lines(h,H0,col,d*3);
+  for(let n=0;n<21;n++){g.fillStyle=col;g.beginPath();g.arc(...P(h[n]),d*([4,8,12,16,20].includes(n)?7:4),0,7);g.fill()}
+  const D=(a,b)=>Math.hypot((h[a].x-h[b].x)*vw,(h[a].y-h[b].y)*vh),up=[8,12,16,20].filter(t=>D(t,0)>D(t-2,0)*1.15).length+(D(4,17)>D(3,17)*1.1?1:0);
+  const tip=P(h[8]),old=prev[i],speed=old&&dt?Math.hypot(tip[0]-old[0],tip[1]-old[1])/W/dt:0;prev[i]=tip;
+  text+='\nيد '+(i+1)+': '+up+' أصابع، سرعة '+speed.toFixed(1)});
+ for(let i=hands.length;i<2;i++){smooth[i+1]=null;prev[i]=null}
+ $('info').textContent=text+'\nإطارات: '+Math.round(fps)}
+requestAnimationFrame(loop);
+</script></body></html>
