@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>سديم</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#140d2e;color:#fff;font-family:system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+.row{position:fixed;left:8px;right:8px;bottom:calc(18px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+button{font:700 15px system-ui;border:0;border-radius:30px;padding:12px 18px;background:#ffffffe6;color:#1a0b33}
+#tip{position:fixed;top:calc(12px + env(safe-area-inset-top));left:12px;right:12px;text-align:center;font-weight:700;text-shadow:0 2px 8px #000}
+[hidden]{display:none!important}
+</style></head><body>
+<canvas id="c"></canvas><div id="tip">لابس سماعة؟ الصوت المتغير ينحفظ في التسجيل</div>
+<div class="row" id="start"><button id="go">ابدأ</button></div>
+<div class="row" id="ctl" hidden><button id="voice">الصوت: عادي</button><button id="bg">الخلفية: سماء</button><button id="rec">⏺ تسجيل</button><button id="pick">📁 غيّر المجسم</button><input id="file" type="file" hidden></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","@pixiv/three-vrm":"https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.1.0/lib/three-vrm.module.min.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
+const $=i=>document.getElementById(i),c=$('c'),vid=document.createElement('video');vid.playsInline=vid.muted=true;
+let fl,seen=-1,ac,dest,sky=true,voice=0,mr,file;
+const F={x:0,y:0,roll:0,yaw:0,pit:0,bl:0,br:0,jaw:0,smile:0,brow:0},T={...F};
+const V=[['عادي',1],['ناعم',1.4],['عميق',.72],['آلي',1]];
+$('voice').onclick=()=>{voice=(voice+1)%4;$('voice').textContent='الصوت: '+V[voice][0]};
+$('bg').onclick=()=>{sky=!sky;$('bg').textContent='الخلفية: '+(sky?'سماء':'الكاميرا')};
+/* مغير الصوت: يروح للتسجيل فقط عشان ما يصفّر */
+function audio(stream){dest=ac.createMediaStreamDestination();const src=ac.createMediaStreamSource(stream),p=ac.createScriptProcessor(2048,1,1),N=8192,buf=new Float32Array(N),G=2048;let w=0,ph=0,n=0;
+ p.onaudioprocess=e=>{const i=e.inputBuffer.getChannelData(0),o=e.outputBuffer.getChannelData(0),r=V[voice][1];
+  for(let k=0;k<i.length;k++){buf[w]=i[k];if(r===1)o[k]=i[k];else{ph=(ph+(1-r)/G+1)%1;let s=0;for(const q of[ph,(ph+.5)%1]){const at=(w-q*G+N)%N,a=at|0,f=at-a;s+=(buf[a]*(1-f)+buf[(a+1)%N]*f)*Math.sin(Math.PI*q)**2}o[k]=s}
+   if(voice===3)o[k]*=Math.sin(n++*2*Math.PI*55/ac.sampleRate)*1.6;w=(w+1)%N}};
+ const mute=ac.createGain();mute.gain.value=0;src.connect(p);p.connect(dest);p.connect(mute).connect(ac.destination)}
+$('go').onclick=async()=>{ac=new AudioContext();ac.resume();$('tip').textContent='جاري التحميل…';
+ try{const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480},audio:{echoCancellation:true,noiseSuppression:true}});
+  vid.srcObject=new MediaStream(st.getVideoTracks());await vid.play();audio(new MediaStream(st.getAudioTracks()));
+  const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14',{FilesetResolver,FaceLandmarker}=await import(base+'/vision_bundle.mjs');
+  fl=await FaceLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base+'/wasm'),{baseOptions:{delegate:'GPU',modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'},runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true});
+  $('start').hidden=true;$('ctl').hidden=false;$('tip').textContent=''}catch(e){$('tip').textContent='ما اشتغل. وافق على الكاميرا والمايك وتأكد من النت.'}};
+$('rec').onclick=async()=>{if(file){try{if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]});else{const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click()}}catch(e){}file=null;$('rec').textContent='⏺ تسجيل';return}
+ if(mr&&mr.state==='recording'){mr.stop();return}
+ const type=MediaRecorder.isTypeSupported('video/mp4')?'video/mp4':'video/webm',chunks=[],s=c.captureStream(30);s.addTrack(dest.stream.getAudioTracks()[0]);
+ mr=new MediaRecorder(s,{mimeType:type,videoBitsPerSecond:8e6});mr.ondataavailable=e=>chunks.push(e.data);
+ mr.onstop=()=>{file=new File(chunks,'sadeem.'+type.split('/')[1],{type});$('rec').textContent='💾 حفظ'};mr.start();$('rec').textContent='⏹ إيقاف'};
+function read(){const r=fl.detectForVideo(vid,performance.now()),p=r.faceLandmarks[0];if(!p)return;const b={};for(const q of r.faceBlendshapes[0].categories)b[q.categoryName]=q.score;
+ const asp=vid.videoWidth/vid.videoHeight,a=p[33],z=p[263],mx=(a.x+z.x)/2,my=(a.y+z.y)/2,d=Math.hypot((z.x-a.x)*asp,z.y-a.y);
+ T.roll=-Math.atan2(z.y-a.y,(z.x-a.x)*asp);T.yaw=Math.max(-1,Math.min(1,-(p[1].x-mx)*asp/d*1.6));T.pit=Math.max(-1,Math.min(1,((p[1].y-my)/d-.55)*2.5));
+ T.x=.5-mx;T.y=my-.45;T.bl=b.eyeBlinkRight;T.br=b.eyeBlinkLeft;T.jaw=b.jawOpen;T.smile=(b.mouthSmileLeft+b.mouthSmileRight)/2;T.brow=b.browInnerUp}
+const ren=new THREE.WebGLRenderer({canvas:c,antialias:true}),sc=new THREE.Scene(),cam=new THREE.PerspectiveCamera(28,1,.05,50);
+ren.setPixelRatio(Math.min(2.5,devicePixelRatio||1));
+const key=new THREE.DirectionalLight('#fff4ea',2);key.position.set(1,2,2);sc.add(key);const rim=new THREE.DirectionalLight('#5fd8ff',1.2);rim.position.set(-2,1,-2);sc.add(rim,new THREE.AmbientLight('#b9a8ff',.7));
+const skyC=document.createElement('canvas');skyC.width=256;skyC.height=512;{const g=skyC.getContext('2d'),q=g.createLinearGradient(0,0,0,512);q.addColorStop(0,'#0d0828');q.addColorStop(1,'#7a3f9e');g.fillStyle=q;g.fillRect(0,0,256,512);g.fillStyle='#fff';for(let i=0;i<90;i++)g.fillRect(Math.random()*256,Math.random()*512,1.5,1.5)}
+const skyT=new THREE.CanvasTexture(skyC);skyT.colorSpace=THREE.SRGBColorSpace;const camT=new THREE.VideoTexture(vid);camT.colorSpace=THREE.SRGBColorSpace;camT.wrapS=THREE.RepeatWrapping;
+let vrm,headY=1.4;const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));
+function load(url){$('tip').textContent='جاري تحميل المجسم…';loader.load(url,gl=>{const v=gl.userData.vrm;if(!v){$('tip').textContent='هذا مو ملف VRM';return}
+  if(vrm){sc.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene)}vrm=v;VRMUtils.rotateVRM0(v);sc.add(v.scene);v.scene.traverse(o=>o.frustumCulled=false);
+  const h=v.humanoid;h.getNormalizedBoneNode('leftUpperArm').rotation.z=v.meta.metaVersion==='0'?1.25:-1.25;h.getNormalizedBoneNode('rightUpperArm').rotation.z=v.meta.metaVersion==='0'?-1.25:1.25;
+  v.scene.updateMatrixWorld(true);headY=h.getRawBoneNode('head').getWorldPosition(new THREE.Vector3()).y;size();$('tip').textContent=''},undefined,()=>$('tip').textContent='ما تحمل المجسم. اضغط «غيّر المجسم» واختر ملف VRM.')}
+function size(){ren.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.position.set(0,headY-.04,Math.max(1.35,.72/cam.aspect));cam.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+$('pick').onclick=()=>$('file').click();$('file').onchange=e=>{const f=e.target.files[0];if(f)load(URL.createObjectURL(f))};
+load('https://pixiv.github.io/three-vrm/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm');
+const clock=new THREE.Clock();
+ren.setAnimationLoop(()=>{const dt=Math.min(.05,clock.getDelta()),t=clock.elapsedTime;
+ if(fl&&vid.currentTime!==seen){seen=vid.currentTime;read()}
+ const sm=1-Math.exp(-dt*18);for(const k in F)F[k]+=(T[k]-F[k])*(k==='bl'||k==='br'||k==='jaw'?Math.min(1,sm*2):sm);
+ if(!sky&&vid.videoWidth){const va=vid.videoWidth/vid.videoHeight,r=Math.min(1,cam.aspect/va),ry=Math.min(1,va/cam.aspect);camT.repeat.set(-r,ry);camT.offset.set((1+r)/2,(1-ry)/2);sc.background=camT}else sc.background=skyT;
+ if(vrm){const h=vrm.humanoid,flip=vrm.meta.metaVersion==='0'?-1:1,turn=(name,k)=>{const n=h.getNormalizedBoneNode(name);if(n)n.rotation.set(F.pit*.4*k*flip,F.yaw*.7*k,F.roll*k*flip)};
+  turn('head',.6);turn('neck',.3);turn('chest',.15);
+  const s=h.getNormalizedBoneNode('spine');if(s)s.rotation.x=Math.sin(t*1.7)*.012;
+  vrm.scene.position.x=F.x*.5;
+  const e=vrm.expressionManager,cl=v=>Math.max(0,Math.min(1,v)),bl=cl((F.bl-.15)*1.6),br=cl((F.br-.15)*1.6);
+  if(e){e.setValue('blinkLeft',bl);e.setValue('blinkRight',br);e.setValue('aa',cl(F.jaw*1.8));e.setValue('happy',cl((F.smile-.25)*1.2));e.setValue('surprised',cl((F.brow-.4)*1.5))}
+  vrm.update(dt)}
+ ren.render(sc,cam)});
+</script></body></html>
